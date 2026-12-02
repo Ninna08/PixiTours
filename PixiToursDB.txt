@@ -1,0 +1,259 @@
+/* =====================================================================
+   PixiTours - skripta za bazu podataka PixiToursDB
+   UPOZORENJE: ponovno pokretanje BRISE sve tabele i podatke
+   i pravi ih ispocetka (vraca bazu na pocetne test podatke).
+   ===================================================================== */
+
+USE master;
+GO
+
+IF DB_ID(N'PixiToursDB') IS NULL
+    CREATE DATABASE PixiToursDB;
+GO
+
+USE PixiToursDB;
+GO
+
+/* 1. Brisanje starih tabela: prvo tabele koje zavise od drugih */
+IF OBJECT_ID(N'dbo.UpitiRezervacije', N'U') IS NOT NULL DROP TABLE dbo.UpitiRezervacije;
+IF OBJECT_ID(N'dbo.Ponude', N'U') IS NOT NULL DROP TABLE dbo.Ponude;
+IF OBJECT_ID(N'dbo.SlikeDestinacija', N'U') IS NOT NULL DROP TABLE dbo.SlikeDestinacija;
+IF OBJECT_ID(N'dbo.Destinacije', N'U') IS NOT NULL DROP TABLE dbo.Destinacije;
+IF OBJECT_ID(N'dbo.Korisnici', N'U') IS NOT NULL DROP TABLE dbo.Korisnici;
+IF OBJECT_ID(N'dbo.KontaktPoruke', N'U') IS NOT NULL DROP TABLE dbo.KontaktPoruke;
+GO
+
+/* 2. Tabele */
+CREATE TABLE dbo.Korisnici
+(
+    KorisnikID        INT IDENTITY(1,1) NOT NULL,
+    Ime               NVARCHAR(50)  NOT NULL,
+    Prezime           NVARCHAR(50)  NOT NULL,
+    KorisnickoIme     NVARCHAR(30)  NOT NULL,
+    Email             NVARCHAR(254) NOT NULL,
+    LozinkaHash       NVARCHAR(200) NOT NULL,
+    Uloga             NVARCHAR(20)  NOT NULL CONSTRAINT DF_Korisnici_Uloga DEFAULT N'Korisnik',
+    DatumRegistracije DATETIME      NOT NULL CONSTRAINT DF_Korisnici_Datum DEFAULT GETDATE(),
+    Aktivan           BIT           NOT NULL CONSTRAINT DF_Korisnici_Aktivan DEFAULT 1,
+    ResetTokenHash    CHAR(64)      NULL,
+    ResetTokenIstice  DATETIME      NULL,
+
+    CONSTRAINT PK_Korisnici PRIMARY KEY (KorisnikID),
+    CONSTRAINT UQ_Korisnici_KorisnickoIme UNIQUE (KorisnickoIme),
+    CONSTRAINT UQ_Korisnici_Email UNIQUE (Email),
+    CONSTRAINT CK_Korisnici_Ime CHECK (LEN(LTRIM(RTRIM(Ime))) > 0),
+    CONSTRAINT CK_Korisnici_Prezime CHECK (LEN(LTRIM(RTRIM(Prezime))) > 0),
+    CONSTRAINT CK_Korisnici_KorisnickoIme CHECK (LEN(LTRIM(RTRIM(KorisnickoIme))) >= 3 AND KorisnickoIme NOT LIKE N'%@%'),
+    CONSTRAINT CK_Korisnici_Email CHECK (Email LIKE N'%_@_%._%'),
+    CONSTRAINT CK_Korisnici_LozinkaHash CHECK (LEN(LTRIM(RTRIM(LozinkaHash))) > 0),
+    CONSTRAINT CK_Korisnici_Uloga CHECK (Uloga IN (N'Korisnik', N'Administrator')),
+    CONSTRAINT CK_Korisnici_TokenFormat CHECK (ResetTokenHash IS NULL OR ResetTokenHash NOT LIKE '%[^0-9A-Fa-f]%'),
+    CONSTRAINT CK_Korisnici_TokenPar CHECK
+        ((ResetTokenHash IS NULL AND ResetTokenIstice IS NULL) OR
+         (ResetTokenHash IS NOT NULL AND ResetTokenIstice IS NOT NULL))
+);
+GO
+
+CREATE TABLE dbo.Destinacije
+(
+    DestinacijaID   INT IDENTITY(1,1) NOT NULL,
+    Naziv           NVARCHAR(100) NOT NULL,
+    Drzava          NVARCHAR(100) NOT NULL,
+    KratakOpis      NVARCHAR(300) NOT NULL,
+    Opis            NVARCHAR(MAX) NOT NULL,
+    Kultura         NVARCHAR(MAX) NOT NULL,
+    Znamenitosti    NVARCHAR(MAX) NOT NULL,
+    RazloziZaPosetu NVARCHAR(MAX) NOT NULL,
+    Zanimljivosti   NVARCHAR(MAX) NOT NULL,
+    GlavnaSlika     NVARCHAR(260) NOT NULL,
+    Popularna       BIT           NOT NULL CONSTRAINT DF_Destinacije_Popularna DEFAULT 0,
+
+    CONSTRAINT PK_Destinacije PRIMARY KEY (DestinacijaID),
+    CONSTRAINT UQ_Destinacije_NazivDrzava UNIQUE (Naziv, Drzava),
+    CONSTRAINT CK_Destinacije_Naziv CHECK (LEN(LTRIM(RTRIM(Naziv))) > 0),
+    CONSTRAINT CK_Destinacije_Drzava CHECK (LEN(LTRIM(RTRIM(Drzava))) > 0),
+    CONSTRAINT CK_Destinacije_KratakOpis CHECK (LEN(LTRIM(RTRIM(KratakOpis))) > 0),
+    CONSTRAINT CK_Destinacije_Opis CHECK (LEN(LTRIM(RTRIM(Opis))) > 0),
+    CONSTRAINT CK_Destinacije_Kultura CHECK (LEN(LTRIM(RTRIM(Kultura))) > 0),
+    CONSTRAINT CK_Destinacije_Znamenitosti CHECK (LEN(LTRIM(RTRIM(Znamenitosti))) > 0),
+    CONSTRAINT CK_Destinacije_RazloziZaPosetu CHECK (LEN(LTRIM(RTRIM(RazloziZaPosetu))) > 0),
+    CONSTRAINT CK_Destinacije_Zanimljivosti CHECK (LEN(LTRIM(RTRIM(Zanimljivosti))) > 0),
+    CONSTRAINT CK_Destinacije_GlavnaSlika CHECK (GlavnaSlika LIKE N'Images/%')
+);
+GO
+
+CREATE TABLE dbo.SlikeDestinacija
+(
+    SlikaID       INT IDENTITY(1,1) NOT NULL,
+    DestinacijaID INT           NOT NULL,
+    Putanja       NVARCHAR(260) NOT NULL,
+    Opis          NVARCHAR(150) NOT NULL,
+
+    CONSTRAINT PK_SlikeDestinacija PRIMARY KEY (SlikaID),
+    CONSTRAINT FK_SlikeDestinacija_Destinacije FOREIGN KEY (DestinacijaID)
+        REFERENCES dbo.Destinacije (DestinacijaID) ON DELETE CASCADE,
+    CONSTRAINT UQ_SlikeDestinacija_Putanja UNIQUE (DestinacijaID, Putanja),
+    CONSTRAINT CK_SlikeDestinacija_Putanja CHECK (Putanja LIKE N'Images/%'),
+    CONSTRAINT CK_SlikeDestinacija_Opis CHECK (LEN(LTRIM(RTRIM(Opis))) > 0)
+);
+GO
+
+CREATE TABLE dbo.Ponude
+(
+    PonudaID         INT IDENTITY(1,1) NOT NULL,
+    DestinacijaID    INT           NOT NULL,
+    NazivPonude      NVARCHAR(150) NOT NULL,
+    KratakOpis       NVARCHAR(300) NOT NULL,
+    Opis             NVARCHAR(MAX) NOT NULL,
+    DetaljiAranzmana NVARCHAR(MAX) NOT NULL,
+    Cena             DECIMAL(10,2) NOT NULL,
+    BrojDana         INT           NOT NULL,
+    BrojNocenja      INT           NOT NULL,
+    DatumPolaska     DATE          NOT NULL,
+    DatumPovratka    DATE          NOT NULL,
+    Dostupnost       BIT           NOT NULL CONSTRAINT DF_Ponude_Dostupnost DEFAULT 1,
+    Slika            NVARCHAR(260) NOT NULL,
+
+    CONSTRAINT PK_Ponude PRIMARY KEY (PonudaID),
+    CONSTRAINT FK_Ponude_Destinacije FOREIGN KEY (DestinacijaID)
+        REFERENCES dbo.Destinacije (DestinacijaID) ON DELETE NO ACTION,
+    CONSTRAINT CK_Ponude_NazivPonude CHECK (LEN(LTRIM(RTRIM(NazivPonude))) > 0),
+    CONSTRAINT CK_Ponude_KratakOpis CHECK (LEN(LTRIM(RTRIM(KratakOpis))) > 0),
+    CONSTRAINT CK_Ponude_Opis CHECK (LEN(LTRIM(RTRIM(Opis))) > 0),
+    CONSTRAINT CK_Ponude_DetaljiAranzmana CHECK (LEN(LTRIM(RTRIM(DetaljiAranzmana))) > 0),
+    CONSTRAINT CK_Ponude_Cena CHECK (Cena > 0),
+    CONSTRAINT CK_Ponude_BrojDana CHECK
+        (BrojDana BETWEEN 1 AND 60 AND BrojDana = DATEDIFF(day, DatumPolaska, DatumPovratka) + 1),
+    CONSTRAINT CK_Ponude_BrojNocenja CHECK (BrojNocenja BETWEEN 0 AND BrojDana),
+    CONSTRAINT CK_Ponude_Datumi CHECK (DatumPovratka >= DatumPolaska),
+    CONSTRAINT CK_Ponude_Slika CHECK (Slika LIKE N'Images/%')
+);
+GO
+
+CREATE TABLE dbo.UpitiRezervacije
+(
+    UpitID            INT IDENTITY(1,1) NOT NULL,
+    KorisnikID        INT            NULL,
+    PonudaID          INT            NOT NULL,
+    ImePrezime        NVARCHAR(120)  NOT NULL,
+    Email             NVARCHAR(254)  NOT NULL,
+    Telefon           NVARCHAR(20)   NOT NULL,
+    BrojOsoba         INT            NOT NULL,
+    AlternativniDatum DATE           NULL,
+    Napomena          NVARCHAR(1000) NULL,
+    DatumSlanja       DATETIME       NOT NULL CONSTRAINT DF_Upiti_DatumSlanja DEFAULT GETDATE(),
+    Status            NVARCHAR(20)   NOT NULL CONSTRAINT DF_Upiti_Status DEFAULT N'Na čekanju',
+
+    CONSTRAINT PK_UpitiRezervacije PRIMARY KEY (UpitID),
+    CONSTRAINT FK_Upiti_Korisnici FOREIGN KEY (KorisnikID)
+        REFERENCES dbo.Korisnici (KorisnikID) ON DELETE SET NULL,
+    CONSTRAINT FK_Upiti_Ponude FOREIGN KEY (PonudaID)
+        REFERENCES dbo.Ponude (PonudaID) ON DELETE NO ACTION,
+    CONSTRAINT CK_Upiti_ImePrezime CHECK (LEN(LTRIM(RTRIM(ImePrezime))) > 0),
+    CONSTRAINT CK_Upiti_Email CHECK (Email LIKE N'%_@_%._%'),
+    CONSTRAINT CK_Upiti_Telefon CHECK (LEN(LTRIM(RTRIM(Telefon))) > 0),
+    CONSTRAINT CK_Upiti_BrojOsoba CHECK (BrojOsoba BETWEEN 1 AND 20),
+    CONSTRAINT CK_Upiti_AlternativniDatum CHECK
+        (AlternativniDatum IS NULL OR AlternativniDatum > CAST(DatumSlanja AS DATE)),
+    CONSTRAINT CK_Upiti_Status CHECK (Status IN (N'Na čekanju', N'Prihvaćen', N'Odbijen'))
+);
+GO
+
+CREATE TABLE dbo.KontaktPoruke
+(
+    PorukaID    INT IDENTITY(1,1) NOT NULL,
+    ImePrezime  NVARCHAR(120)  NOT NULL,
+    Email       NVARCHAR(254)  NOT NULL,
+    Telefon     NVARCHAR(20)   NOT NULL,
+    Naslov      NVARCHAR(150)  NOT NULL,
+    Poruka      NVARCHAR(2000) NOT NULL,
+    DatumSlanja DATETIME       NOT NULL CONSTRAINT DF_Poruke_DatumSlanja DEFAULT GETDATE(),
+
+    CONSTRAINT PK_KontaktPoruke PRIMARY KEY (PorukaID),
+    CONSTRAINT CK_Poruke_Email CHECK (Email LIKE N'%_@_%._%'),
+    CONSTRAINT CK_Poruke_ImePrezime CHECK (LEN(LTRIM(RTRIM(ImePrezime))) > 0),
+    CONSTRAINT CK_Poruke_Telefon CHECK (LEN(LTRIM(RTRIM(Telefon))) > 0),
+    CONSTRAINT CK_Poruke_Naslov CHECK (LEN(LTRIM(RTRIM(Naslov))) > 0),
+    CONSTRAINT CK_Poruke_Poruka CHECK (LEN(LTRIM(RTRIM(Poruka))) > 0)
+);
+GO
+
+/* 3. Test podaci */
+
+/* Lozinke se cuvaju iskljucivo kao PBKDF2 hash: iteracije:salt:hash */
+INSERT INTO dbo.Korisnici
+    (Ime, Prezime, KorisnickoIme, Email, LozinkaHash, Uloga)
+VALUES
+    (N'Ana', N'Administrator', N'admin', N'admin@pixitours.test', N'100000:MYV9hqyt5fW0sMVV5QK+JQ==:twieU7OLRUimHJUHaU1ZqPr4kMGcxII5eAjkpQo6TqY=', N'Administrator'),
+    (N'Marko', N'Marković', N'marko', N'marko@example.com', N'100000:ZAQDxDujmOWdwtG5pc1ggg==:PDpLnLO8GQYRSSXskU1JQUh+XSXnIbuOtjtUOzp3b/o=', N'Korisnik');
+GO
+
+INSERT INTO dbo.Destinacije
+    (Naziv, Drzava, KratakOpis, Opis, Kultura, Znamenitosti, RazloziZaPosetu, Zanimljivosti, GlavnaSlika, Popularna)
+VALUES
+    (N'Santorini', N'Grčka', N'Bele kuće, plave kupole i zalasci sunca iznad kaldere u srcu Egejskog mora.', N'Santorini je ostrvo u Kikladima oblikovano snažnom vulkanskom erupcijom u bronzanom dobu. Sela Fira i Oia nižu se po ivici strmih litica, a ispod njih se pruža kaldera ispunjena morem. Dani ovde prolaze između šetnji uskim ulicama, kupanja na tamnim plažama i večera sa pogledom na pučinu.', N'Život na ostrvu prati miran, mediteranski ritam. Obroci se dele za stolom: probajte favu, kuglice od paradajza i svežu ribu, uz lokalno belo vino od sorte asirtiko. Pri poseti crkvama i manastirima obucite se pristojno, a u naseljima poštujte privatne terase i krovove.', N'Selo Oia i njegov pogled na zalazak sunca; pešačka staza od Fire do Oie uz ivicu kaldere; arheološko nalazište Akrotiri; Crvena plaža i plaža Perisa; vulkansko ostrvce Nea Kameni.', N'Prizori kaldere koji se pamte ceo život, plaže sa tamnim vulkanskim peskom, bogata istorija i opuštena atmosfera idealna za parove i ljubitelje fotografije.', N'Vinova loza se na Santoriniju često uvija u nisku korpu, koja grozdove štiti od jakog vetra. Naselje Akrotiri sačuvano je pod slojevima vulkanskog pepela hiljadama godina.', N'Images/Destinacije/santorini.jpg', 1),
+    (N'Rim', N'Italija', N'Večni grad u kome se antička istorija, umetnost i italijanska kuhinja sreću na svakom koraku.', N'Rim je grad slojeva: antički hramovi, renesansne palate i barokne fontane stoje jedni pored drugih. Najlepše se otkriva peške, od širokih trgova do uskih ulica kvarta Trastevere. Svaka šetnja donosi novo otkriće, a pauza za espreso ili sladoled deo je doživljaja.', N'Rimljani uživaju u druženju na trgovima i dugim večerama. Probajte karbonaru, kačo e pepe, suplì i artičoke pripremljene na rimski način. U crkvama su potrebna pokrivena ramena i kolena. Sedenje na Španskim stepenicama nije dozvoljeno.', N'Koloseum, najveći amfiteatar antičkog Rima; Rimski forum i brdo Palatin; Panteon; Fontana di Trevi; trg Navona; u neposrednoj blizini, u Vatikanu, bazilika Svetog Petra i Vatikanski muzeji.', N'Gotovo tri milenijuma istorije na jednom mestu, remek-dela umetnosti, živi trgovi i kuhinja zbog koje se putnici rado vraćaju.', N'Koloseum je mogao da primi desetine hiljada gledalaca. Kupola Panteona i danas se ubraja među najveće kupole od nearmiranog betona na svetu, a na njenom vrhu nalazi se otvor kroz koji ulazi svetlost.', N'Images/Destinacije/rim.jpg', 1),
+    (N'Pariz', N'Francuska', N'Grad umetnosti, elegantnih bulevara i pogleda na Senu koji ne prestaje da inspiriše.', N'Pariz spaja velelepnu arhitekturu, svetski poznate muzeje i šarm malih kafića. Bulevari, parkovi i mostovi na Seni pozivaju na duge šetnje. Svaki kvart ima svoj karakter, od umetničkog Monmartra do živog Marea.', N'Pozdrav „Bonjour“ pri ulasku u prodavnicu ili restoran smatra se osnovnom pristojnošću. Parižani cene vreme provedeno za stolom i u bašti kafića. Obavezno probajte svež kroasan, baget, francuske sireve i makarone.', N'Ajfelova kula; muzej Luvr; katedrala Notr Dam; Trijumfalna kapija i Jelisejska polja; bazilika Sakre Ker na Monmartru; muzej Orse.', N'Vrhunski muzeji, prepoznatljivi spomenici, odlična gastronomija i romantična atmosfera u svako doba godine.', N'Ajfelova kula podignuta je za Svetsku izložbu 1889. godine i prvobitno nije bila zamišljena kao trajna građevina. Muzej Orse smešten je u nekadašnjoj železničkoj stanici.', N'Images/Destinacije/pariz.jpg', 1),
+    (N'Istanbul', N'Turska', N'Grad na dva kontinenta, gde se susreću carska istorija, mirisi začina i panorama Bosfora.', N'Istanbul se prostire na evropskoj i azijskoj obali Bosfora. Nekada prestonica Vizantijskog i Osmanskog carstva, i danas čuva njihovo nasleđe u džamijama, palatama i bazarima. Vožnja brodom i čaj uz pogled na vodu otkrivaju mirniju stranu ovog živog grada.', N'Gostoprimstvo je važan deo lokalne kulture, a čaj se nudi u gotovo svakoj prilici. Probajte meze, kebab, simit i baklavu. Pri ulasku u džamiju izuva se obuća, ramena i kolena treba da budu pokrivena, a žene pokrivaju kosu. Posetu planirajte van vremena molitve.', N'Aja Sofija; Plava džamija (džamija sultana Ahmeda); palata Topkapi; Veliki bazar; Galata kula; krstarenje Bosforom.', N'Jedinstven spoj Evrope i Azije, velelepna arhitektura, bogata kuhinja i bazari puni boja i mirisa.', N'Istanbul je ranije nosio imena Vizantion i Konstantinopolj. Veliki bazar je jedna od najstarijih i najvećih natkrivenih pijaca na svetu.', N'Images/Destinacije/istanbul.jpg', 1),
+    (N'Maldivi', N'Maldivi', N'Tirkizne lagune, beli pesak i mir ostrva okruženih koralnim grebenima.', N'Maldivi su ostrvska država u Indijskom okeanu, sastavljena od atola sa više od hiljadu koralnih ostrva. Topla plitka voda, bogat podvodni svet i odmarališta okružena prirodom čine ih sinonimom za potpuni odmor.', N'Maldivi su muslimanska zemlja sa sopstvenim jezikom, divehijem. Na lokalno naseljenim ostrvima oblačite se skromnije, a kupaći kostim nosite samo na za to predviđenim plažama. Kuhinja se oslanja na tunu, kokos i pirinač; probajte doručak mas huni.', N'Koralni grebeni za ronjenje sa maskom; peščani sprudovi usred lagune; glavni grad Male i stara džamija od koralnog kamena; izleti brodom za posmatranje delfina.', N'Kristalno čisto more, ronjenje među šarenim ribama, privatnost i prirodni ambijent za medeni mesec ili miran odmor.', N'Maldivi su zemlja sa najmanjom prosečnom nadmorskom visinom na svetu. Na pojedinim plažama noću se može videti svetlucanje planktona, ali ta pojava nije zagarantovana.', N'Images/Destinacije/maldivi.jpg', 1),
+    (N'Bali', N'Indonezija', N'Ostrvo hramova, pirinčanih terasa i tropske prirode sa posebnim duhovnim šarmom.', N'Bali nudi spoj okeanskih plaža, zelenih unutrašnjih predela i vulkanskih planina. Ubud je središte umetnosti i tradicije, dok obala privlači ljubitelje surfovanja i zalazaka sunca.', N'Većina stanovnika Balija praktikuje balijski hinduizam, a svakodnevne male ponude od cveća i lišća vide se na svakom koraku; nemojte stajati na njih. U hramovima se nosi sarong ili druga prikladna odeća. Probajte nasi goreng, sate i sveže tropsko voće.', N'Pirinčane terase Tegalalang; hram Uluwatu na litici; hram Tanah Lot na obali; šuma majmuna u Ubudu; planina Batur.', N'Raznovrsna priroda, bogata tradicija, ljubazni domaćini i mogućnost da u jednom putovanju spojite avanturu i opuštanje.', N'Tradicionalni sistem navodnjavanja pirinčanih polja, subak, uvršten je u UNESCO svetsku baštinu. Na dan tišine, Njepi, ostrvo gotovo potpuno staje, a zatvara se i aerodrom.', N'Images/Destinacije/bali.jpg', 1);
+GO
+
+INSERT INTO dbo.SlikeDestinacija
+    (DestinacijaID, Putanja, Opis)
+VALUES
+    (1, N'Images/Destinacije/santorini-1.jpg', N'Plave kupole i bele kuće u Oii'),
+    (1, N'Images/Destinacije/santorini-2.jpg', N'Litice i kaldera Santorinija'),
+    (1, N'Images/Destinacije/santorini-3.jpg', N'Plaža sa tamnim vulkanskim peskom'),
+    (2, N'Images/Destinacije/rim-1.jpg', N'Koloseum pri zalasku sunca'),
+    (2, N'Images/Destinacije/rim-2.jpg', N'Fontana di Trevi'),
+    (2, N'Images/Destinacije/rim-3.jpg', N'Ulica u kvartu Trastevere'),
+    (3, N'Images/Destinacije/pariz-1.jpg', N'Ajfelova kula i reka Sena'),
+    (3, N'Images/Destinacije/pariz-2.jpg', N'Muzej Luvr sa staklenom piramidom'),
+    (3, N'Images/Destinacije/pariz-3.jpg', N'Ulice Monmartra'),
+    (4, N'Images/Destinacije/istanbul-1.jpg', N'Aja Sofija'),
+    (4, N'Images/Destinacije/istanbul-2.jpg', N'Panorama Bosfora sa brodovima'),
+    (4, N'Images/Destinacije/istanbul-3.jpg', N'Šarene lampe i začini na bazaru'),
+    (5, N'Images/Destinacije/maldivi-1.jpg', N'Bungalovi na vodi'),
+    (5, N'Images/Destinacije/maldivi-2.jpg', N'Koralni greben i tropske ribe'),
+    (5, N'Images/Destinacije/maldivi-3.jpg', N'Peščana plaža sa palmama'),
+    (6, N'Images/Destinacije/bali-1.jpg', N'Pirinčane terase kod Ubuda'),
+    (6, N'Images/Destinacije/bali-2.jpg', N'Balijski hram uz vodu'),
+    (6, N'Images/Destinacije/bali-3.jpg', N'Tropska plaža pri zalasku sunca');
+GO
+
+INSERT INTO dbo.Ponude
+    (DestinacijaID, NazivPonude, KratakOpis, Opis, DetaljiAranzmana, Cena, BrojDana, BrojNocenja, DatumPolaska, DatumPovratka, Dostupnost, Slika)
+VALUES
+    (1, N'Santorini – zalasci nad Egejom', N'Sedam noćenja uz kalderu, plaže i čuveni zalazak sunca u Oii.', N'Opustite se na najpoznatijem ostrvu Kiklada, uz dovoljno slobodnog vremena za Firu, Oiu i obilazak vulkanskih plaža.', N'Uključeno: povratni avionski prevoz, transfer, smeštaj sa doručkom. Nije uključeno: izleti, boravišna taksa i putno osiguranje.', 799.00, 8, 7, '20270612', '20270619', 1, N'Images/Destinacije/santorini-1.jpg'),
+    (2, N'Rimski vikend', N'Četiri dana antičke istorije, trgova i italijanske kuhinje.', N'Kratko i sadržajno putovanje kroz centar Rima, sa organizovanom šetnjom od Koloseuma do Fontane di Trevi.', N'Uključeno: povratni avionski prevoz, tri noćenja sa doručkom i pešačka tura. Nije uključeno: ulaznice, gradska taksa i putno osiguranje.', 389.00, 4, 3, '20270402', '20270405', 1, N'Images/Destinacije/rim-1.jpg'),
+    (2, N'Rim u jesen', N'Šest dana za Rim bez žurbe, uz blagu jesenju klimu.', N'Više vremena za muzeje, rimske kvartove i Vatikan, uz slobodne večeri po sopstvenoj želji.', N'Uključeno: povratni avionski prevoz i pet noćenja sa doručkom. Nije uključeno: ulaznice, gradska taksa i putno osiguranje.', 529.00, 6, 5, '20271010', '20271015', 1, N'Images/Destinacije/rim-2.jpg'),
+    (3, N'Proleće u Parizu', N'Pet dana umetnosti, bulevara i prolećnih parkova.', N'Upoznajte najlepše delove Pariza uz uvodni obilazak grada i slobodno vreme za muzeje.', N'Uključeno: povratni avionski prevoz, četiri noćenja sa doručkom i uvodni obilazak. Nije uključeno: ulaznice, boravišna taksa i putno osiguranje.', 579.00, 5, 4, '20270508', '20270512', 1, N'Images/Destinacije/pariz-1.jpg'),
+    (4, N'Istanbul – dva kontinenta', N'Četiri dana Bosfora, istorije i orijentalnih bazara.', N'Obiđite istorijsko jezgro Istanbula i doživite grad sa vode tokom krstarenja Bosforom.', N'Uključeno: povratni avionski prevoz, tri noćenja sa doručkom i krstarenje. Nije uključeno: ulaznice, takse i putno osiguranje.', 349.00, 4, 3, '20270916', '20270919', 1, N'Images/Destinacije/istanbul-1.jpg'),
+    (5, N'Maldivi – mir u laguni', N'Devet dana odmora uz tirkizno more i koralne grebene.', N'Putovanje za one koji žele potpuni mir, toplo more i vreme za ronjenje sa maskom.', N'Uključeno: povratni avionski prevoz, transfer i sedam noćenja sa polupansionom; jedna noć prolazi u putu. Nije uključeno: izleti i putno osiguranje.', 2190.00, 9, 7, '20270206', '20270214', 1, N'Images/Destinacije/maldivi-1.jpg'),
+    (6, N'Bali – hramovi i terase', N'Jedanaest dana prirode, tradicije i odmora na obali.', N'Spoj boravka u Ubudu i na obali, uz obilazak pirinčanih terasa i hramova.', N'Uključeno: povratni avionski prevoz, transferi i osam noćenja sa doručkom; dve noći prolaze u putu. Nije uključeno: vize, takse, ulaznice i putno osiguranje.', 1490.00, 11, 8, '20270705', '20270715', 1, N'Images/Destinacije/bali-1.jpg'),
+    (1, N'Santorini – rana jesen', N'Miran septembarski odmor na Santoriniju. Termin je popunjen.', N'Septembarski boravak za goste koji vole toplo more i manje gužve.', N'Uključeno: povratni avionski prevoz, transfer i smeštaj sa doručkom. Nije uključeno: izleti, boravišna taksa i putno osiguranje.', 720.00, 7, 6, '20270911', '20270917', 0, N'Images/Destinacije/santorini-2.jpg');
+GO
+
+INSERT INTO dbo.UpitiRezervacije
+    (KorisnikID, PonudaID, ImePrezime, Email, Telefon, BrojOsoba, AlternativniDatum, Napomena, DatumSlanja, Status)
+VALUES
+    (2, 2, N'Marko Marković', N'marko@example.com', N'+381 60 1234567', 2, NULL, N'Voleli bismo sobu sa dva odvojena kreveta.', '2026-11-20T10:15:00', N'Na čekanju'),
+    (2, 1, N'Marko Marković', N'marko@example.com', N'+381 60 1234567', 2, '20270619', NULL, '2026-11-21T18:40:00', N'Prihvaćen'),
+    (NULL, 2, N'Jelena Jovanović', N'jelena@example.com', N'064/555-333', 4, NULL, NULL, '2026-11-25T09:05:00', N'Odbijen');
+GO
+
+INSERT INTO dbo.KontaktPoruke
+    (ImePrezime, Email, Telefon, Naslov, Poruka)
+VALUES
+    (N'Petar Petrović', N'petar@example.com', N'063 222 111', N'Grupno putovanje', N'Poštovani, da li organizujete putovanja za grupe učenika?');
+GO
+
+/* 4. Provera: ocekivano 2, 6, 18, 8, 3, 1 */
+SELECT N'Korisnici' AS Tabela, COUNT(*) AS BrojRedova FROM dbo.Korisnici
+UNION ALL SELECT N'Destinacije', COUNT(*) FROM dbo.Destinacije
+UNION ALL SELECT N'SlikeDestinacija', COUNT(*) FROM dbo.SlikeDestinacija
+UNION ALL SELECT N'Ponude', COUNT(*) FROM dbo.Ponude
+UNION ALL SELECT N'UpitiRezervacije', COUNT(*) FROM dbo.UpitiRezervacije
+UNION ALL SELECT N'KontaktPoruke', COUNT(*) FROM dbo.KontaktPoruke;
+GO
